@@ -43,13 +43,52 @@ struct MyApp: App {
 
 `version` and `build` default to the app's `CFBundleShortVersionString` and `CFBundleVersion`.
 
-**The app key (`smk_…`) never goes in the app.** Your backend keeps it and trades it for a 15-minute enrolment token:
+## The customer code: from your backend
+
+The app never sends the customer code itself, and the app key (`smk_…`) never goes in the app. Your **backend**, which
+knows who signed in, asks for a 15-minute enrolment token for that user's customer and gives it to the app. So a
+user can't pose as another customer, and the key can't be read out of the app.
 
 ```
-POST {baseUrl}/enroll_token
-X-SM-App-Key: smk_…
-{"tenantCode": "ACME", "tenantName": "Acme Trading"}
-→ {"token": "smb_…", "expiresInSeconds": 900}
+App (user signed in) ──► your backend: "a Care token, please"
+your backend ──────────► POST {baseUrl}/enroll_token
+                         X-SM-App-Key: smk_…
+                         {"tenantCode": "ACME", "tenantName": "Acme Trading"}
+                ◄──────── {"token": "smb_…", "expiresInSeconds": 900}
+App ◄──── "smb_…"        (your enrol callback returns it; the SDK registers once and then
+                          renews its own 30-day token, so this happens again only after a sign-out)
+```
+
+- **`tenantCode`**: the customer, 2–40 capital letters, digits or `_`, starting with a letter (`ACME`, `CAIRO_BRANCH_2`).
+  Take it from your own sign-in (the user's company), never from the request.
+- **`tenantName`** (optional): shown in QosriStudio.
+- The customer must exist: add it in QosriStudio (**Care → Customers**) with that code, or switch on **"Customers come
+  from this app too"** for the app, and the first token for a new code adds it (named `tenantName`). Otherwise
+  the answer is 404, so a typo never makes a stray customer.
+
+**Node:**
+```js
+app.post('/support/sm-enroll', requireLogin, async (req, res) => {
+  const r = await fetch('https://qosristudio-site.vercel.app/api/sm/enroll_token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-SM-App-Key': process.env.SM_APP_KEY },
+    body: JSON.stringify({ tenantCode: req.user.customerCode, tenantName: req.user.customerName }),
+  })
+  res.status(r.status).json(await r.json())
+})
+```
+
+**ASP.NET Core:**
+```csharp
+app.MapPost("/support/sm-enroll", async (HttpContext ctx, IHttpClientFactory http) => {
+    var code = ctx.User.FindFirst("customer_code")!.Value;   // from YOUR sign-in, not from the request
+    var req = new HttpRequestMessage(HttpMethod.Post, "https://qosristudio-site.vercel.app/api/sm/enroll_token") {
+        Content = JsonContent.Create(new { tenantCode = code, tenantName = ctx.User.FindFirst("customer_name")?.Value })
+    };
+    req.Headers.Add("X-SM-App-Key", builder.Configuration["SM_APP_KEY"]);
+    var res = await http.CreateClient().SendAsync(req);
+    return Results.Content(await res.Content.ReadAsStringAsync(), "application/json", statusCode: (int)res.StatusCode);
+}).RequireAuthorization();
 ```
 
 ## Report
