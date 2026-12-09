@@ -1,0 +1,184 @@
+// Public types: configuration, the adapters an app implements, and what the SDK reports.
+import Foundation
+
+public let smSdkVersion = "0.1.0"
+
+/// Commands this SDK knows, with the scope the user must allow for each (same table as the server).
+public let smCommandScopes: [(command: String, scope: String)] = [
+    ("GET_APP_HEALTH", "health.read"),
+    ("GET_LOGS", "logs.read"),
+    ("QUERY_LOCAL_DATA", "db.read"),
+    ("CREATE_BACKUP", "backup.create"),
+    ("RETRY_DOCUMENT", "sync.retry"),
+    ("EXECUTE_REPAIR", "repair.execute"),
+]
+
+func scopeOf(_ command: String) -> String? { smCommandScopes.first { $0.command == command }?.scope }
+
+/// What the user can allow, with the words shown in the "Get help" screen.
+public let smScopeText: [String: String] = [
+    "health.read": "See the app’s health (version, storage, queue)",
+    "logs.read": "Read the app’s recent logs",
+    "db.read": "Run approved read-only checks on local data",
+    "backup.create": "Take a backup of the local data",
+    "sync.retry": "Send stuck documents again",
+    "repair.execute": "Run an approved repair",
+]
+
+public struct SmConfig {
+    /// `https://qosristudio-site.vercel.app/api/sm`
+    public var baseUrl: String
+    /// ios, android, web, windows, macos, linux, server
+    public var platform: String
+    /// online, offline or hybrid
+    public var mode: String
+    public var version: String?
+    public var build: String?
+    /// Gets an enrolment token (`smb_…`) from YOUR backend, after the user signed in, and calls `done` with it — or
+    /// with nil when not signed in yet: the SDK keeps queueing locally and asks again later.
+    public var enrol: (_ done: @escaping (String?) -> Void) -> Void
+    /// Commands this build can run. Add QUERY_LOCAL_DATA, CREATE_BACKUP or EXECUTE_REPAIR only with a `localData`
+    /// adapter, and RETRY_DOCUMENT only with a `sync` adapter.
+    public var capabilities: [String]
+    public var localData: SmLocalDataAdapter?
+    public var sync: SmSyncAdapter?
+    /// Extra health facts for GET_APP_HEALTH and the heartbeat (no personal data).
+    public var health: (() -> [String: Any])?
+    /// The queue's size limit. When full, the least important events are dropped first (and counted).
+    public var queueBytes: Int
+    /// Report uncaught Objective-C exceptions, and (iOS 14+) last session's crashes from MetricKit.
+    public var captureCrashes: Bool
+
+    public init(
+        baseUrl: String,
+        platform: String = "ios",
+        mode: String = "online",
+        version: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+        build: String? = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
+        capabilities: [String] = ["GET_APP_HEALTH", "GET_LOGS"],
+        localData: SmLocalDataAdapter? = nil,
+        sync: SmSyncAdapter? = nil,
+        health: (() -> [String: Any])? = nil,
+        queueBytes: Int = 20 * 1024 * 1024,
+        captureCrashes: Bool = true,
+        enrol: @escaping (_ done: @escaping (String?) -> Void) -> Void
+    ) {
+        self.baseUrl = baseUrl
+        self.platform = platform
+        self.mode = mode
+        self.version = version
+        self.build = build
+        self.enrol = enrol
+        self.capabilities = capabilities
+        self.localData = localData
+        self.sync = sync
+        self.health = health
+        self.queueBytes = queueBytes
+        self.captureCrashes = captureCrashes
+    }
+}
+
+/// How a command went. `unknown` = the app was interrupted after a change and can't tell whether it was applied.
+public enum SmStatus: String { case succeeded, failed, unknown }
+
+public struct SmOutcome {
+    public let status: SmStatus
+    public let code: String?
+    /// JSON-encodable, up to 64 KB.
+    public let result: Any?
+
+    public init(_ status: SmStatus, code: String? = nil, result: Any? = nil) {
+        self.status = status
+        self.code = code
+        self.result = result
+    }
+
+    public static func ok(_ result: Any? = nil) -> SmOutcome { SmOutcome(.succeeded, result: result) }
+    public static func failed(_ code: String, _ result: Any? = nil) -> SmOutcome { SmOutcome(.failed, code: code, result: result) }
+    public static func unknown(_ code: String) -> SmOutcome { SmOutcome(.unknown, code: code) }
+}
+
+/// Read-only checks, backups and repairs on the app's own local data. The app decides what each id means.
+/// Called on a background queue; may block (up to 3 minutes).
+public protocol SmLocalDataAdapter: AnyObject {
+    /// QUERY_LOCAL_DATA: one of the app's own, pre-approved read-only queries. Counts and references, never content.
+    func query(_ queryId: String, params: [String: Any]) -> SmOutcome
+    /// CREATE_BACKUP: a consistent copy of the local database, up to 20 MB.
+    func backup() -> Data?
+    /// EXECUTE_REPAIR: a repair the app ships with. Take a backup and check before and after; refuse unknown ids.
+    func repair(_ repairId: String, params: [String: Any]) -> SmOutcome
+}
+
+public extension SmLocalDataAdapter {
+    func query(_ queryId: String, params: [String: Any]) -> SmOutcome { .failed("NOT_SUPPORTED") }
+    func backup() -> Data? { nil }
+    func repair(_ repairId: String, params: [String: Any]) -> SmOutcome { .failed("NOT_SUPPORTED") }
+}
+
+/// The app's sync engine stays the owner of its documents.
+public protocol SmSyncAdapter: AnyObject {
+    /// Every failed document now (`complete: true`), references and error codes only.
+    func report() -> SmSyncReport
+    /// RETRY_DOCUMENT: send it again with the document's own fixed idempotency key.
+    func retry(_ documentRef: String, documentType: String?) -> SmOutcome
+}
+
+public struct SmSyncReport {
+    public var pendingCount: Int
+    public var failedCount: Int
+    public var lastSuccessAt: Date?
+    public var documents: [SmSyncDocument]
+    public var complete: Bool
+
+    public init(pendingCount: Int, failedCount: Int, lastSuccessAt: Date? = nil, documents: [SmSyncDocument] = [], complete: Bool = true) {
+        self.pendingCount = pendingCount
+        self.failedCount = failedCount
+        self.lastSuccessAt = lastSuccessAt
+        self.documents = documents
+        self.complete = complete
+    }
+
+    var json: [String: Any] {
+        var m: [String: Any] = ["pendingCount": pendingCount, "failedCount": failedCount, "complete": complete,
+                                "documents": documents.map { $0.json }]
+        if let d = lastSuccessAt { m["lastSuccessAt"] = isoString(d) }
+        return m
+    }
+}
+
+public struct SmSyncDocument {
+    public var ref: String
+    public var type: String?
+    public var errorCode: String?
+    public var message: String?
+    public var dependsOn: [String]
+
+    public init(ref: String, type: String? = nil, errorCode: String? = nil, message: String? = nil, dependsOn: [String] = []) {
+        self.ref = ref
+        self.type = type
+        self.errorCode = errorCode
+        self.message = message
+        self.dependsOn = dependsOn
+    }
+
+    var json: [String: Any?] {
+        var m: [String: Any?] = ["ref": ref, "type": type, "errorCode": errorCode, "message": message]
+        if !dependsOn.isEmpty { m["dependsOn"] = dependsOn }
+        return m
+    }
+}
+
+/// The state of a help session, as the "Get help" screen shows it.
+public struct SmSession: Equatable {
+    public let id: String
+    /// requested, claimed, active, revoked, closed, expired
+    public var state: String
+    public var scopes: [String]
+    public var minutes: Int
+    public var code: String?
+    public var codeExpiresAt: Date?
+    public var expiresAt: Date?
+    public var operatorName: String?
+
+    public var open: Bool { state == "requested" || state == "claimed" || state == "active" }
+}

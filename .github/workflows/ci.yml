@@ -1,0 +1,22 @@
+# Tests the SDK on a Mac (CryptoKit, Keychain, system SQLite), builds it for iPhone (the SwiftUI help screen),
+# and tests it on Linux (servers and CI use swift-crypto and libsqlite3 there).
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test on macOS
+        run: swift test
+      - name: Build for iPhone
+        run: xcodebuild -scheme SmartMaintenance -destination 'generic/platform=iOS Simulator' build
+  linux:
+    runs-on: ubuntu-latest
+    container: swift:6.1-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update -qq && apt-get install -y -qq libsqlite3-dev
+      - run: swift test
