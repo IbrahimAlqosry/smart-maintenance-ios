@@ -7,6 +7,8 @@ iOS apps (Swift, SwiftUI or UIKit). It speaks the same protocol as the Flutter, 
 - **Works offline**: events wait in a local SQLite queue (20 MB by default, least important dropped first).
 - **Private by default**: secret-looking keys and values are removed before sending; the token lives in the Keychain
   (this device only, never synced).
+- **Which device and who**: the device (name, maker, model, system, your serial or asset tag) and the signed-in user go with each
+  error, so support knows which device and who; optional extra details for both.
 - **Safe remote help**: support can only act inside a session the user started and allowed. Every command is signed
   (Ed25519, checked with CryptoKit), checked against this installation, its expiry and the scopes the user ticked, and
   journaled so it never runs twice.
@@ -43,30 +45,63 @@ struct MyApp: App {
 
 `version` and `build` default to the app's `CFBundleShortVersionString` and `CFBundleVersion`.
 
-## The device and the signed-in user
+## Send the device data and the signed-in user
 
-The SDK sends the device's model and system version on its own (iOS doesn't give apps the name the user gave the
-device). Tell it who is signed in:
+Care shows support **which device** and **who** each error came from. Part of it the SDK reads by itself; the rest you
+add.
+
+| Field | Where it comes from |
+|---|---|
+| `name` | Yours on iOS: apps don't get the name the user gave the device, so pass `deviceName`. On macOS the computer's name is sent. |
+| `manufacturer`, `model` | Automatic: Apple and the model identifier (iPhone15,2, iPad13,1…). |
+| `os`, `osVersion` | Automatic: iOS 17.5, macOS 14.4… |
+| `serial` | Yours: iOS doesn't give apps the serial, so pass your asset tag or the serial from your device management. |
+| `details` | Yours, optional: anything else support should see (branch, counter, store…). |
+| user `id`, `name`, `details` | Yours: call `setUser` after sign-in, `clearUser` on sign-out. |
+
+A complete example:
 
 ```swift
-SmartMaintenance.setUser(user.id, name: user.fullName) // after sign-in
-SmartMaintenance.clearUser()                           // on sign-out
+let managed = UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed") // from your MDM, if any
+
+SmartMaintenance.start(SmConfig(
+    baseUrl: "https://qosristudio-site.vercel.app/api/sm",
+    deviceName: managed?["device_name"] as? String ?? "Front desk iPad", // optional
+    serial: managed?["asset_tag"] as? String,                            // optional
+    deviceDetails: ["branch": "Aden", "counter": "3"]                    // optional
+) { done in
+    MyBackend.smartMaintenanceToken { token in done(token) }
+})
+
+// After sign-in (and when someone else signs in on a shared device)
+SmartMaintenance.setUser(user.id, name: user.fullName, details: ["role": user.role])
+
+// On sign-out
+SmartMaintenance.clearUser()
 ```
 
-Pass `deviceName: "Front desk iPad"` or `serial: "ASSET-00417"` to `SmConfig` to set those yourself.
+**Where to get a serial or asset tag.** On managed devices, the device management can send it as managed app
+configuration (read above from `com.apple.configuration.managed`; the keys are the ones you set there). Otherwise your
+backend may know which device this is, or the app saves it once in a setup screen. Leave `serial` out if you have
+none.
 
-Optional extra details, up to 12 short texts each, show next to the device and the user (never secrets: keys that
-look like them are dropped):
+**When it's sent.** The device goes with enrolment and every heartbeat (every 5 minutes), so Care always has the
+latest. It's read once when the SDK starts: to change the name, serial or details, start the SDK again with the new
+config. The user can change any time; `setUser` and `clearUser` send it at once and every error after that carries it.
 
-```swift
-SmConfig(..., deviceDetails: ["branch": "Aden", "counter": "3"]) { done in ... }
-SmartMaintenance.setUser(user.id, name: user.fullName, details: ["role": "Cashier"])
+**What support sees.** On the installation, on each error of an incident (with how many users it hit), in the session
+header and in the bug text sent to Work, for example:
+
+```
+Mona Adel (42) · role: Cashier
+Front desk tablet · Samsung SM-T505 · Android 14 · serial POS-00417 · branch: Aden, counter: 3
 ```
 
-Care shows the device and the user on the installation, on each error (with how many users an incident hit), in the
-session header and in the bug text sent to Work. Each error keeps the user who was signed in when it happened.
-Phones don't give apps their serial number, so `serial` is yours to give: an asset tag, or the serial from your device
-management. Leave it out if you have none.
+Each error keeps the user who was signed in when it happened, so a shared device that changes hands stays clear.
+
+**Limits.** Each text is cut at 80 characters (details: keys 40, values 120), at most 12 details each. Never put
+secrets in them: keys that look like secrets (`password`, `token`, `apiKey`…) are dropped, and numbers that look like
+card numbers are hidden.
 
 ## The customer code: from your backend
 
