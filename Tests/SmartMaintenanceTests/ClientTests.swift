@@ -68,6 +68,41 @@ final class ClientTests: XCTestCase {
 
     struct Boom: Error, CustomStringConvertible { let description: String }
 
+    func testTheDeviceAndTheSignedInUserGoWithRegisterHeartbeatAndErrors() throws {
+        let fake = Fake { c in
+            switch c.action {
+            case "register": return self.register
+            case "events": return self.accept(c)
+            default: return (200, ["session": nil])
+            }
+        }
+        let cfg = SmConfig(baseUrl: "https://x.test/api/sm/", platform: "ios", captureCrashes: false,
+                           deviceName: "Front desk iPad", serial: "POS-00417", deviceDetails: ["branch": "Aden"], enrol: { done in done("smb_boot") })
+        let s = SmartMaintenance.start(cfg, databasePath: ":memory:", secrets: SmMemorySecrets(), http: fake)!
+        sm = s
+        SmartMaintenance.setUser("42", name: "Mona Adel", details: ["role": "Cashier"])
+        wait { s.heartbeat(completion: $0) }
+        until("heartbeat with the user") { fake.of("heartbeat").contains { $0.body["user"]?.object != nil } }
+        let dev = fake.of("register")[0].body["device"]!.object!
+        XCTAssertEqual(dev["name"]?.string, "Front desk iPad", "the app's name wins")
+        XCTAssertEqual(dev["serial"]?.string, "POS-00417")
+        XCTAssertEqual(dev["details"]?["branch"]?.string, "Aden")
+        XCTAssertNotNil(dev["osVersion"]?.string)
+        XCTAssertNotNil(dev["model"]?.string)
+        XCTAssertEqual(fake.of("register")[0].body["user"]?["name"]?.string, "Mona Adel")
+        SmartMaintenance.trackBusinessEvent("close_shift", errorCode: "DRAWER_MISMATCH")
+        wait { s.flush(completion: $0) }
+        until("event sent") { !fake.of("events").isEmpty }
+        XCTAssertEqual(fake.of("events").last!.body["events"]!.array!.first!["user"]?["id"]?.string, "42")
+        XCTAssertEqual(fake.of("events").last!.body["events"]!.array!.first!["user"]?["details"]?["role"]?.string, "Cashier")
+        SmartMaintenance.clearUser()
+        until("heartbeat after sign-out") { fake.of("heartbeat").last.map { $0.body["user"]?.isNull == true } ?? false }
+        SmartMaintenance.trackBusinessEvent("close_shift", errorCode: "DRAWER_MISMATCH")
+        wait { s.flush(completion: $0) }
+        until("second event sent") { fake.of("events").count >= 2 }
+        XCTAssertNil(fake.of("events").last!.body["events"]!.array!.first!["user"], "no user after sign-out")
+    }
+
     func testEnrolsOnceSendsEventsAndEmptiesTheQueue() throws {
         let fake = Fake { c in
             switch c.action {

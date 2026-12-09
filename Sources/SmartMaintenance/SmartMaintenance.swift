@@ -113,7 +113,97 @@ public final class SmartMaintenance {
         return dir.appendingPathComponent("smart_maintenance.db").path
     }
 
+    // MARK: device and user
+
+    private var user: [String: Any]?
+    private var userSaid = false // the app called setUser or clearUser: send it (nil = signed out)
+    private let userLock = NSLock()
+
+    /// The user signed in to your app, as support should see them in Care: your own id and a display name. Call it
+    /// after sign-in (and when another user signs in on a shared device); errors from then on carry this user.
+    /// `details` is optional: more that support should see, like `["role": "Cashier"]` (up to 12 short texts, never
+    /// secrets).
+    public static func setUser(_ id: String?, name: String? = nil, details: [String: String]? = nil) {
+        var u: [String: Any] = [:]
+        if let id = id { u["id"] = id }
+        if let name = name { u["name"] = name }
+        if let details = details, !details.isEmpty { u["details"] = details }
+        shared?.userChanged(u.isEmpty ? nil : u)
+    }
+
+    /// After sign-out: errors no longer carry a user.
+    public static func clearUser() { shared?.userChanged(nil) }
+
+    private func userChanged(_ u: [String: Any]?) {
+        userLock.lock(); user = u; userSaid = true; userLock.unlock()
+        q.async {
+            try? self.store.set("user", u.map { JSON($0).stringify() } ?? "")
+            if self.token != nil { self.heartbeatNow() } // Care shows the new user at once
+        }
+    }
+
+    private func currentUser() -> (said: Bool, user: [String: Any]?) {
+        userLock.lock(); defer { userLock.unlock() }
+        return (userSaid, user)
+    }
+
+    /// What Care shows about the device: maker, model and system (no hardware ids), and the app's own name and serial.
+    func deviceFacts() -> [String: String] {
+        var d: [String: String] = [:]
+        #if os(iOS) || os(macOS)
+        d["manufacturer"] = "Apple"
+        #endif
+        #if os(iOS)
+        d["os"] = "iOS"
+        #elseif os(macOS)
+        d["os"] = "macOS"
+        d["name"] = ProcessInfo.processInfo.hostName
+        #elseif os(Linux)
+        d["os"] = "Linux"
+        d["name"] = ProcessInfo.processInfo.hostName
+        #endif
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        d["osVersion"] = "\(v.majorVersion).\(v.minorVersion)" + (v.patchVersion > 0 ? ".\(v.patchVersion)" : "")
+        if let m = modelIdentifier(), !m.isEmpty { d["model"] = m }
+        if let n = config.deviceName?.trimmingCharacters(in: .whitespaces), !n.isEmpty { d["name"] = n }
+        if let s = config.serial?.trimmingCharacters(in: .whitespaces), !s.isEmpty { d["serial"] = s }
+        return d.mapValues { String($0.prefix(80)) }
+    }
+
+    /// "iPhone15,2" on a phone, "Mac14,2" on a Mac.
+    private func modelIdentifier() -> String? {
+        #if os(macOS)
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        guard size > 0 else { return nil }
+        var buf = [CChar](repeating: 0, count: size)
+        sysctlbyname("hw.model", &buf, &size, nil, 0)
+        return String(cString: buf)
+        #else
+        var u = utsname()
+        uname(&u)
+        return withUnsafeBytes(of: &u.machine) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
+        #endif
+    }
+
+    /// The device and, once the app has said it, the user: sent with register and every heartbeat.
+    private func putWho(_ body: inout [String: Any?]) {
+        var device: [String: Any] = deviceFacts()
+        if let d = config.deviceDetails, !d.isEmpty { device["details"] = d }
+        body["device"] = device
+        let w = currentUser()
+        if w.said { body.updateValue(w.user, forKey: "user") }
+    }
+
     private func begin() {
+        if let saved = try? store.get("user") {
+            userSaid = true
+            if !saved.isEmpty, let o = (try? JSON.parse(saved))?.object {
+                var u: [String: Any] = o.compactMapValues { $0.string }
+                if let d = o["details"]?.object { u["details"] = d.compactMapValues { $0.string } }
+                user = u
+            }
+        }
         installationId = secrets.read("installationId") ?? ""
         if installationId.isEmpty {
             installationId = UUID().uuidString.lowercased() // random, once; never tied to the hardware
@@ -203,6 +293,7 @@ public final class SmartMaintenance {
             let s = steps()
             if !s.isEmpty { e["breadcrumbs"] = s }
         }
+        if let u = currentUser().user { e["user"] = u }
         return e
     }
 
@@ -320,6 +411,7 @@ public final class SmartMaintenance {
         var body: [String: Any?] = ["installationId": installationId, "platform": config.platform, "mode": config.mode, "sdkVersion": "ios-\(smSdkVersion)"]
         if let v = config.version { body["version"] = v }
         if let v = config.build { body["build"] = v }
+        putWho(&body)
         let r = try api.post("register", body, token: b)
         guard let nt = r["token"]?.string else { return nil }
         saveToken(nt, r["expiresAt"]?.string)
@@ -435,6 +527,7 @@ public final class SmartMaintenance {
             var body: [String: Any?] = ["capabilities": capabilities, "health": health()]
             if let v = config.version { body["version"] = v }
             if let v = config.build { body["build"] = v }
+            putWho(&body)
             let r = try call("heartbeat", body)
             failures = 0
             if config.sync != nil { reportSyncNow() }

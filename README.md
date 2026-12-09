@@ -16,11 +16,11 @@ iOS 14 / macOS 11 or newer. No third-party dependencies on Apple platforms.
 ## Install
 
 Swift Package Manager. In Xcode: **File → Add Package Dependencies…**, enter
-`https://github.com/IbrahimAlqosry/smart-maintenance-ios`, choose **Up to Next Major Version** from `0.1.0`, and add the
+`https://github.com/IbrahimAlqosry/smart-maintenance-ios`, choose **Up to Next Major Version** from `0.2.0`, and add the
 `SmartMaintenance` library to your app target. In a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.1.0"),
+.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.2.0"),
 // and in the target: .product(name: "SmartMaintenance", package: "smart-maintenance-ios")
 ```
 
@@ -42,6 +42,31 @@ struct MyApp: App {
 ```
 
 `version` and `build` default to the app's `CFBundleShortVersionString` and `CFBundleVersion`.
+
+## The device and the signed-in user
+
+The SDK sends the device's model and system version on its own (iOS doesn't give apps the name the user gave the
+device). Tell it who is signed in:
+
+```swift
+SmartMaintenance.setUser(user.id, name: user.fullName) // after sign-in
+SmartMaintenance.clearUser()                           // on sign-out
+```
+
+Pass `deviceName: "Front desk iPad"` or `serial: "ASSET-00417"` to `SmConfig` to set those yourself.
+
+Optional extra details, up to 12 short texts each, show next to the device and the user (never secrets: keys that
+look like them are dropped):
+
+```swift
+SmConfig(..., deviceDetails: ["branch": "Aden", "counter": "3"]) { done in ... }
+SmartMaintenance.setUser(user.id, name: user.fullName, details: ["role": "Cashier"])
+```
+
+Care shows the device and the user on the installation, on each error (with how many users an incident hit), in the
+session header and in the bug text sent to Work. Each error keeps the user who was signed in when it happened.
+Phones don't give apps their serial number, so `serial` is yours to give: an asset tag, or the serial from your device
+management. Leave it out if you have none.
 
 ## The customer code: from your backend
 

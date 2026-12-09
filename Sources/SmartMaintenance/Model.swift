@@ -1,7 +1,7 @@
 // Public types: configuration, the adapters an app implements, and what the SDK reports.
 import Foundation
 
-public let smSdkVersion = "0.1.0"
+public let smSdkVersion = "0.2.0"
 
 /// Commands this SDK knows, with the scope the user must allow for each (same table as the server).
 public let smCommandScopes: [(command: String, scope: String)] = [
@@ -48,6 +48,15 @@ public struct SmConfig {
     public var queueBytes: Int
     /// Report uncaught Objective-C exceptions, and (iOS 14+) last session's crashes from MetricKit.
     public var captureCrashes: Bool
+    /// A name support recognises for this device, like "Front desk iPad". iOS doesn't give apps the name the user
+    /// gave the device (iOS 16 and later only say "iPhone"), so pass one if your app has it.
+    public var deviceName: String?
+    /// Your own serial number or asset tag for this device, shown in Care. iOS doesn't give apps the hardware serial,
+    /// so pass it when your app knows it: from device management (MDM), or a terminal vendor's SDK.
+    public var serial: String?
+    /// Optional: anything more support should see about this device, like `["branch": "Aden"]`. Up to 12 short texts.
+    /// Never secrets: keys that look like them are dropped.
+    public var deviceDetails: [String: String]?
 
     public init(
         baseUrl: String,
@@ -61,6 +70,9 @@ public struct SmConfig {
         health: (() -> [String: Any])? = nil,
         queueBytes: Int = 20 * 1024 * 1024,
         captureCrashes: Bool = true,
+        deviceName: String? = nil,
+        serial: String? = nil,
+        deviceDetails: [String: String]? = nil,
         enrol: @escaping (_ done: @escaping (String?) -> Void) -> Void
     ) {
         self.baseUrl = baseUrl
@@ -75,6 +87,9 @@ public struct SmConfig {
         self.health = health
         self.queueBytes = queueBytes
         self.captureCrashes = captureCrashes
+        self.deviceName = deviceName
+        self.serial = serial
+        self.deviceDetails = deviceDetails
     }
 }
 
