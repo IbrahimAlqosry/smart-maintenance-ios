@@ -15,6 +15,24 @@ iOS apps (Swift, SwiftUI or UIKit). It speaks the same protocol as the Flutter, 
 
 iOS 14 / macOS 11 or newer. No third-party dependencies on Apple platforms.
 
+## Contents
+
+- [Install](#install)
+- [Start it](#start-it)
+- [Send the device data and the signed-in user](#send-the-device-data-and-the-signed-in-user)
+- [The customer code: from your backend](#the-customer-code-from-your-backend)
+- [Report](#report)
+- [Remote help: how a session works](#remote-help-how-a-session-works)
+- [Get help: the ready-made screen](#get-help-the-ready-made-screen)
+- [Get help: your own screen](#get-help-your-own-screen)
+- [Let support open your database (DB Studio)](#let-support-open-your-database-db-studio)
+- [Repairs (approved by a second admin)](#repairs-approved-by-a-second-admin)
+- [Stuck documents (offline sync)](#stuck-documents-offline-sync)
+- [App health](#app-health)
+- [All options](#all-options)
+- [Sign-out, kill switch and privacy](#sign-out-kill-switch-and-privacy)
+- [Tests](#tests)
+
 ## Install
 
 Swift Package Manager. In Xcode: **File → Add Package Dependencies…**, enter
@@ -167,30 +185,193 @@ SmartMaintenance.log("Sync started") // stays on the device; support reads it on
 or `SmartMaintenance.step("Post invoice", type: "tap")`. The last 50 go with each error and crash, and Care shows them as
 "Steps before the error". Steps stay in memory and only leave the device with an error.
 
-**Your database in DB Studio.** If the app keeps its data in SQLite, pass `localData: SmSqliteBackup(path: dbPath)` and
-add `"CREATE_BACKUP"` to `capabilities`. In a help session the user allows, an admin takes a backup and opens it
-read-only in QosriStudio's DB Studio.
-
 Crashes: uncaught Objective-C exceptions are written before the app closes, and on iOS 14+ the crashes iOS reports
 through MetricKit (including Swift runtime crashes) are sent as crash events on a later launch.
 
-## Get help
+## Remote help: how a session works
+
+Support can only look at or act on the app inside a **help session the user starts**:
+
+1. **The user** taps your "Get help" button, ticks what support may do, picks how long (15, 30 or 60 minutes by
+   default), and gets an **8-digit code** (it works once, for 10 minutes).
+2. **Support**, in QosriStudio: **Care → Session → Help a user**, types the code and clicks **Take the session**
+   (two-step sign-in is required).
+3. **The user** sees who it is ("Mona from support asks to: …") and taps **Allow**. They can untick items first.
+4. **Support** runs commands under **Commands**: only what the user allowed and your app supports. Each command is
+   signed (Ed25519) and checked on the device (signature, this installation, expiry, what was allowed), and written to
+   a local journal before it runs, so it never runs twice. Answers show under the command; backups show with
+   **Open in DB Studio** and **Download**.
+5. Either side ends it: the user taps **Stop** (always visible), support clicks **End session**, or the time runs out.
+
+| The user allows | Command in QosriStudio | Who can run it | What your app adds |
+|---|---|---|---|
+| See the app's health (`health.read`) | `GET_APP_HEALTH` | any team member | nothing; add your own facts with `health` |
+| Read the app's recent logs (`logs.read`) | `GET_LOGS` | any team member | nothing; lines come from `log(...)` |
+| Run approved read-only checks on local data (`db.read`) | `QUERY_LOCAL_DATA` | any team member | `query` in a local data adapter |
+| Take a backup of the local data (`backup.create`) | `CREATE_BACKUP` | team admins | `backup` in a local data adapter |
+| Send stuck documents again (`sync.retry`) | `RETRY_DOCUMENT` | team admins | a sync adapter |
+| Run an approved repair (`repair.execute`) | `EXECUTE_REPAIR` | team admins, **approved by a second admin** | `repair` in a local data adapter |
+
+List every command your build supports in `capabilities`. The server never sends a command that isn't listed, and the
+"Get help" screen only offers what your app supports (health and logs are ticked by default; the user ticks the rest).
+
+**Limits:** a command expires 10 minutes after it's sent; its parameters are up to 4 KB and its answer up to 64 KB; a
+backup is up to 20 MB, uploaded in parts with a SHA-256 checksum, encrypted at rest and kept 7 days. Opening or
+downloading a backup needs two-step sign-in and is written to the audit log.
+
+## Get help: the ready-made screen
 
 ```swift
 Button("Get help") { showHelp = true }
-    .sheet(isPresented: $showHelp) { SmHelpView() }
+    .sheet(isPresented: $showHelp) { SmHelpView() }             // SmHelpView(minutes: [10, 30]) for other times
 ```
 
 UIKit: `present(SmartMaintenance.helpViewController(), animated: true)`.
 
-The screen lets the user choose what support may do and for how long, shows the 8-digit code to read to support, asks
-before support starts, and keeps a **Stop** button visible the whole time. To build your own, use `requestHelp`,
-`allow`, `stop` and `addSessionListener` on `SmartMaintenance.shared`.
+The screen lets the user tick what support may do and for how long, shows the code, asks before support starts, and
+keeps a **Stop** button visible the whole time.
 
-## More commands
+## Get help: your own screen
 
-`GET_APP_HEALTH` and `GET_LOGS` work out of the box. For the others, pass a `localData` (`SmLocalDataAdapter`) or
-`sync` (`SmSyncAdapter`) adapter and list the command in `capabilities`.
+```swift
+guard let sm = SmartMaintenance.shared else { return }
+let listener = sm.addSessionListener { s in
+    // nil, or s.state: requested (show s.code) → claimed (s.operatorName asks; show Allow) → active (until s.expiresAt)
+    // → revoked / closed / expired. Called on a background queue: hop to the main queue for UI.
+    DispatchQueue.main.async { render(s) }
+}
+sm.requestHelp(scopes: ["health.read", "logs.read", "backup.create"], minutes: 30) { result in /* show the code */ }
+sm.allow()                                    // the user taps Allow; sm.allow(scopes: ["health.read"]) allows fewer
+sm.stop()                                     // the user taps Stop (keep it visible)
+sm.removeSessionListener(listener)
+```
+
+## Let support open your database (DB Studio)
+
+If the app keeps its data in SQLite (GRDB, SQLite.swift, Core Data's SQLite store…), give support a **read-only copy**
+in a session the user allowed. `SmSqliteBackup` makes it with SQLite's backup API (safe while the app writes); add your
+approved checks next to it:
+
+```swift
+final class ShopData: SmLocalDataAdapter {
+    let path: String
+    init(path: String) { self.path = path }
+
+    /// CREATE_BACKUP: a consistent copy (up to 20 MB).
+    func backup() -> Data? { SmSqliteBackup(path: path).backup() }
+
+    /// QUERY_LOCAL_DATA: only the checks you list here. Counts and references, never customer content.
+    func query(_ queryId: String, params: [String: Any]) -> SmOutcome {
+        switch queryId {
+        case "unsent_invoices":
+            let refs = Shop.db.unsentInvoiceRefs()                  // your own read-only query
+            return .ok(["count": refs.count, "refs": refs])
+        default:
+            return .failed("UNKNOWN_QUERY")
+        }
+    }
+}
+
+SmartMaintenance.start(SmConfig(
+    baseUrl: "https://qosristudio-site.vercel.app/api/sm",
+    capabilities: ["GET_APP_HEALTH", "GET_LOGS", "QUERY_LOCAL_DATA", "CREATE_BACKUP"],
+    localData: ShopData(path: Shop.databasePath)
+) { done in MyBackend.smartMaintenanceToken { done($0) } })
+```
+
+Then in a session: the user ticks **Take a backup of the local data**; an admin runs **Create a backup** and clicks
+**Open in DB Studio**: the copy opens read-only on the admin's PC. For **Read local data**, support types the check's id
+as parameters, like `{"queryId": "unsent_invoices"}`. Adapter methods run on a background queue and may block.
+
+## Repairs (approved by a second admin)
+
+A repair can change business data, so a **second admin approves it** in QosriStudio before the device gets it, and the
+user must have ticked **Run an approved repair**. Ship each repair with the app and refuse unknown ids:
+
+```swift
+func repair(_ repairId: String, params: [String: Any]) -> SmOutcome {
+    guard repairId == "FIX_NEGATIVE_STOCK" else { return .failed("UNKNOWN_REPAIR") }
+    let fixed = Shop.db.setNegativeStockToZero()
+    return .ok(["fixed": fixed])
+}
+```
+
+Add `"EXECUTE_REPAIR"` to `capabilities`. Support sends `{"repairId": "FIX_NEGATIVE_STOCK"}`. If the app can't tell
+whether a change was applied (it was interrupted), answer `.unknown("INTERRUPTED")`.
+
+## Stuck documents (offline sync)
+
+If your app saves documents offline and sends them later, Care's **Sync** tab shows the ones that failed, and support
+can send one again (**Send stuck documents again**). Your sync engine stays in charge:
+
+```swift
+final class InvoiceSync: SmSyncAdapter {
+    func report() -> SmSyncReport {
+        let failed = Outbox.shared.failed()
+        return SmSyncReport(
+            pendingCount: Outbox.shared.pendingCount(),
+            failedCount: failed.count,
+            lastSuccessAt: Outbox.shared.lastSuccessAt,
+            documents: failed.map { SmSyncDocument(ref: $0.ref, type: "invoice", errorCode: $0.errorCode, dependsOn: $0.dependsOn) }
+        )
+    }
+
+    /// RETRY_DOCUMENT: send it again with the document's own fixed idempotency key, so it can't be posted twice.
+    func retry(_ documentRef: String, documentType: String?) -> SmOutcome {
+        switch Outbox.shared.send(documentRef) {
+        case .sent: return .ok()
+        case .rejected: return .failed("REJECTED")
+        case .noAnswer: return .unknown("NO_ANSWER")           // it may have arrived: check before trying again
+        }
+    }
+}
+
+SmConfig(baseUrl: …, capabilities: [/* … */ "RETRY_DOCUMENT"], sync: InvoiceSync()) { done in … }
+```
+
+The report goes with every heartbeat; call `SmartMaintenance.shared?.reportSync()` after each sync run so Care is up to
+date. A document whose `dependsOn` documents still fail can't be retried before them.
+
+## App health
+
+`GET_APP_HEALTH` sends the app version, queue size and storage. Add your own facts (counts, states, never customer
+content):
+
+```swift
+SmConfig(baseUrl: …, health: { ["pendingInvoices": Outbox.shared.pendingCount()] }) { done in … }
+```
+
+## All options
+
+| `SmConfig` | Default | What it does |
+|---|---|---|
+| `baseUrl` | (required) | `https://qosristudio-site.vercel.app/api/sm` |
+| `enrol` (trailing closure) | (required) | Calls `done` with an enrolment token from your backend, or nil until the user signs in |
+| `platform` | `ios` | `ios` or `macos` |
+| `mode` | `online` | `online`, `offline` or `hybrid`: how your app works, shown in Care |
+| `version`, `build` | from the bundle | `CFBundleShortVersionString` and `CFBundleVersion` |
+| `capabilities` | health, logs | The commands this build supports (see the table above) |
+| `localData` | nil | `SmLocalDataAdapter`: approved queries, backup, repairs |
+| `sync` | nil | `SmSyncAdapter`: stuck documents |
+| `health` | nil | Your own facts for `GET_APP_HEALTH` |
+| `deviceName`, `serial`, `deviceDetails` | nil | The device data Care shows (see above) |
+| `queueBytes` | 20 MB | The offline queue's size; the least important events go first when it's full |
+| `captureCrashes` | true | Report uncaught exceptions and MetricKit crash reports |
+
+`SmartMaintenance.start(config, databasePath:, secrets:, http:)` takes a database path, a secrets store (default: the
+Keychain) and an HTTP client for tests.
+
+## Sign-out, kill switch and privacy
+
+- **Sign-out:** call `clearUser()`, and `signOut()` on `SmartMaintenance.shared` to forget the installation's token (the
+  installation id stays). After the next sign-in the SDK asks your `enrol` callback for a new enrolment token.
+- **Kill switch:** switching the app off in QosriStudio (**Care → Apps & customers**) stops all sending at once; the
+  SDK checks again with each heartbeat. Your app keeps working.
+- **Never sent:** keys that look like secrets (`password`, `token`, `apiKey`, `card`, `cvv`, `iban`, `otp`…) and
+  values that look like tokens, JWTs or card numbers are removed on the device, and again on the server. Send
+  references and error codes, not customer content.
+- **Nothing runs without the user:** support has no access outside a session the user started and allowed, and the
+  user can stop it at any time.
 
 ## Tests
 
