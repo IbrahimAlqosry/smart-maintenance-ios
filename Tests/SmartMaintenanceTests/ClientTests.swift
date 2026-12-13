@@ -252,6 +252,60 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(fake.of("command_ack").count, 1)
     }
 
+    final class FakeScreen: SmScreenHost {
+        private let lock = NSLock()
+        var picture = "AAAA"
+        private var _played: [String] = []
+        private var _banner: [String] = []
+        var played: [String] { lock.lock(); defer { lock.unlock() }; return _played }
+        var banner: [String] { lock.lock(); defer { lock.unlock() }; return _banner }
+        func capture(maxWidth: Int) -> SmFrame? { lock.lock(); defer { lock.unlock() }; return SmFrame(base64: picture, mime: "image/png", width: 360, height: 780) }
+        func play(_ input: SmScreenInput) { lock.lock(); _played.append(input.type + (input.key.map { ":" + $0 } ?? "")); lock.unlock() }
+        func status(watching: Bool, control: Bool, onStop: @escaping () -> Void) { lock.lock(); _banner.append("\(watching)/\(control)"); lock.unlock() }
+    }
+
+    func testScreenSharingSendsPicturesOnlyWhileWatchedAndPlaysInputsOnlyWithControl() throws {
+        let lock = NSLock()
+        var watching = false, scopes = ["screen.view", "screen.control"], inputs: [[String: Any?]] = []
+        let fake = Fake { c in
+            lock.lock(); defer { lock.unlock() }
+            switch c.action {
+            case "register": return self.register
+            case "heartbeat": return (200, ["session": "s1"])
+            case "session_get": return (200, ["session": ["id": "s1", "state": "active", "scopes": scopes, "minutes": 30]])
+            case "commands": return (200, ["commands": [Any]()])
+            case "screen":
+                let out = inputs; inputs = []
+                return (200, ["watching": watching, "control": true, "inputs": out, "state": "active"])
+            default: return (200, [:])
+            }
+        }
+        let s = start(fake, caps: ["GET_APP_HEALTH", "SCREEN_VIEW", "SCREEN_CONTROL"])
+        XCTAssertEqual(s.capabilities, ["GET_APP_HEALTH"], "no screen sharing without a host")
+        let host = FakeScreen()
+        s.screenHost = host
+        XCTAssertEqual(s.capabilities, ["GET_APP_HEALTH", "SCREEN_VIEW", "SCREEN_CONTROL"])
+        s.heartbeat()
+        until("asked whether anyone watches") { !fake.of("screen").isEmpty }
+        XCTAssertTrue(fake.of("screen").allSatisfy { $0.body["frame"] == nil }, "no picture while nobody watches")
+        lock.lock(); watching = true; lock.unlock()
+        until("a picture") { fake.of("screen").contains { $0.body["frame"]?.string == "AAAA" } }
+        RunLoop.current.run(until: Date().addingTimeInterval(1.6))
+        XCTAssertEqual(fake.of("screen").filter { $0.body["frame"] != nil }.count, 1, "the same screen isn't sent again")
+        XCTAssertTrue(host.banner.contains("true/true"))
+        lock.lock(); inputs = [["t": "tap", "x": 0.5, "y": 0.5]]; lock.unlock()
+        until("the tap") { host.played == ["tap"] }
+        // The user allowed watching only: inputs are not played even if the server sent some
+        lock.lock(); scopes = ["screen.view"]; lock.unlock()
+        until("the new scopes") { s.session?.scopes == ["screen.view"] }
+        lock.lock(); inputs = [["t": "key", "key": "back"]]; lock.unlock()
+        until("asked again") { lock.lock(); defer { lock.unlock() }; return inputs.isEmpty }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        XCTAssertEqual(host.played, ["tap"])
+        XCTAssertTrue(host.banner.contains("true/false"))
+        withExtendedLifetime(host) {}
+    }
+
     func testHelpRequestThenStop() throws {
         let fake = Fake { c in
             switch c.action {

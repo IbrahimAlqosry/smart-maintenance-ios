@@ -65,6 +65,14 @@ public final class SmartMaintenance {
     private var maxBytes = 256 * 1024
     private var heartbeatTimer: DispatchSourceTimer?
     private var fastTimer: DispatchSourceTimer?
+    private var screenTimer: DispatchSourceTimer?
+    private let hostLock = NSLock()
+    private weak var _screenHost: SmScreenHost?
+    /// Set by the platform to offer screen sharing (`SmScreenUIKit.install()` does it on iPhone and iPad). Held weakly.
+    public var screenHost: SmScreenHost? {
+        get { hostLock.lock(); defer { hostLock.unlock() }; return _screenHost }
+        set { hostLock.lock(); _screenHost = newValue; hostLock.unlock() }
+    }
     private var flushPending = false
     private var closed = false
     private var failures = 0
@@ -231,6 +239,7 @@ public final class SmartMaintenance {
             closed = true
             heartbeatTimer?.cancel()
             fastTimer?.cancel()
+            screenTimer?.cancel()
             store.close()
         }
         SmartMaintenance.startLock.lock()
@@ -546,6 +555,7 @@ public final class SmartMaintenance {
             switch $0 {
             case "RETRY_DOCUMENT": return config.sync != nil
             case "QUERY_LOCAL_DATA", "CREATE_BACKUP", "EXECUTE_REPAIR": return config.localData != nil
+            case "SCREEN_VIEW", "SCREEN_CONTROL": return screenHost != nil
             default: return scopeOf($0) != nil
             }
         }
@@ -644,6 +654,7 @@ public final class SmartMaintenance {
     private func endFast() {
         fastTimer?.cancel()
         fastTimer = nil
+        screenOff()
     }
 
     private func tick() {
@@ -655,7 +666,73 @@ public final class SmartMaintenance {
             return endFast()
         } catch {}
         guard let now = session, now.open else { return endFast() }
-        if now.state == "active" { pollNow() }
+        if now.state == "active" {
+            if now.scopes.contains("screen.view") && capabilities.contains("SCREEN_VIEW") { screenOn() } else { screenOff() }
+            pollNow()
+        } else {
+            screenOff()
+        }
+    }
+
+    // MARK: screen sharing
+
+    private var watching = false
+    private var lastFrame: String?
+    private var lastScreenCall = Date.distantPast
+    private var screenWidth = 320
+
+    // Every 0.4 s while support watches (a picture only when the screen changed); every 2 s otherwise, just to ask
+    private func screenOn() {
+        if screenTimer != nil || closed { return }
+        let t = DispatchSource.makeTimerSource(queue: q)
+        t.schedule(deadline: .now(), repeating: .milliseconds(400))
+        t.setEventHandler { [weak self] in self?.screenTick() }
+        t.resume()
+        screenTimer = t
+    }
+
+    private func screenOff() {
+        screenTimer?.cancel()
+        screenTimer = nil
+        watching = false
+        lastFrame = nil
+        screenHost?.status(watching: false, control: false, onStop: {})
+    }
+
+    private func screenTick() {
+        guard let s = session, let host = screenHost, !closed, s.state == "active", s.scopes.contains("screen.view") else { return }
+        if !watching && Date().timeIntervalSince(lastScreenCall) < 2 { return }
+        do {
+            var body: [String: Any?] = ["sessionId": s.id]
+            var hash: String?
+            if watching, let f = host.capture(maxWidth: screenWidth) {
+                hash = sha256Hex(Data(f.base64.utf8))
+                if hash != lastFrame { body["frame"] = f.base64; body["mime"] = f.mime; body["w"] = f.width; body["h"] = f.height }
+            }
+            lastScreenCall = Date()
+            let r = try call("screen", body)
+            if body["frame"] != nil { lastFrame = hash }
+            let now = r["watching"]?.bool == true
+            let width = r["width"]?.int ?? 320
+            if width != screenWidth { lastFrame = nil } // support switched Fast / Sharp
+            screenWidth = width
+            if now && !watching { lastFrame = nil } // someone opened the viewer: send the screen as it is now
+            watching = now
+            // Control needs both: the server says so and the user allowed it on this device
+            let control = r["control"]?.bool == true && s.scopes.contains("screen.control") && capabilities.contains("SCREEN_CONTROL")
+            host.status(watching: now, control: control, onStop: { [weak self] in self?.stop() })
+            let inputs = r["inputs"]?.array ?? []
+            if control && !inputs.isEmpty {
+                q.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in self?.screenTick() } // show the result at once
+                for e in inputs {
+                    guard let t = e["t"]?.string else { continue }
+                    host.play(SmScreenInput(type: t, x: e["x"]?.number, y: e["y"]?.number, dy: e["dy"]?.number, text: e["text"]?.string, key: e["key"]?.string))
+                }
+            }
+            if let st = r["state"]?.string, st != "active" { tick() }
+        } catch {
+            print("Smart Maintenance: screen: \(error)")
+        }
     }
 
     // MARK: commands

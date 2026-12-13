@@ -1,7 +1,7 @@
 // Public types: configuration, the adapters an app implements, and what the SDK reports.
 import Foundation
 
-public let smSdkVersion = "0.2.0"
+public let smSdkVersion = "0.3.0"
 
 /// Commands this SDK knows, with the scope the user must allow for each (same table as the server).
 public let smCommandScopes: [(command: String, scope: String)] = [
@@ -13,7 +13,53 @@ public let smCommandScopes: [(command: String, scope: String)] = [
     ("EXECUTE_REPAIR", "repair.execute"),
 ]
 
-func scopeOf(_ command: String) -> String? { smCommandScopes.first { $0.command == command }?.scope }
+/// Screen sharing, offered while a `SmScreenHost` is set (`SmScreenUIKit.install()` on iPhone and iPad): support sees
+/// this app, and with control taps and types in it.
+public let smScreenScopes: [(command: String, scope: String)] = [
+    ("SCREEN_VIEW", "screen.view"),
+    ("SCREEN_CONTROL", "screen.control"),
+]
+
+func scopeOf(_ command: String) -> String? {
+    (smCommandScopes + smScreenScopes).first { $0.command == command }?.scope
+}
+
+/// One picture of the app: PNG or JPEG bytes in base64, already with password fields and private views painted black.
+public struct SmFrame {
+    public let base64: String
+    public let mime: String
+    public let width: Int
+    public let height: Int
+    public init(base64: String, mime: String, width: Int, height: Int) {
+        self.base64 = base64; self.mime = mime; self.width = width; self.height = height
+    }
+}
+
+/// One input from support. `type` is tap / long_press (x, y), scroll (x, y, dy), text (text) or key (key: back, enter,
+/// backspace). x, y and dy are fractions of the picture (0...1; dy -1...1, positive drags down).
+public struct SmScreenInput {
+    public let type: String
+    public let x: Double?
+    public let y: Double?
+    public let dy: Double?
+    public let text: String?
+    public let key: String?
+    public init(type: String, x: Double? = nil, y: Double? = nil, dy: Double? = nil, text: String? = nil, key: String? = nil) {
+        self.type = type; self.x = x; self.y = y; self.dy = dy; self.text = text; self.key = key
+    }
+}
+
+/// What the platform does for screen sharing. The SDK calls it on its own queue, about once a second while support
+/// watches; implementations hop to the main thread themselves.
+public protocol SmScreenHost: AnyObject {
+    /// A picture of the app as it is now, at most `maxWidth` pixels wide (support picks Fast, 320, or Sharp, 540;
+    /// smaller is quicker), or nil if there is nothing to show.
+    func capture(maxWidth: Int) -> SmFrame?
+    /// Plays one input from support. Never type into a password field.
+    func play(_ input: SmScreenInput)
+    /// Show (or hide) the "Support can see this app" banner with a Stop button that calls `onStop`.
+    func status(watching: Bool, control: Bool, onStop: @escaping () -> Void)
+}
 
 /// What the user can allow, with the words shown in the "Get help" screen.
 public let smScopeText: [String: String] = [
@@ -23,6 +69,8 @@ public let smScopeText: [String: String] = [
     "backup.create": "Take a backup of the local data",
     "sync.retry": "Send stuck documents again",
     "repair.execute": "Run an approved repair",
+    "screen.view": "See this app’s screen (passwords stay hidden)",
+    "screen.control": "Tap and type in this app for me",
 ]
 
 public struct SmConfig {

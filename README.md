@@ -26,6 +26,7 @@ iOS 14 / macOS 11 or newer. No third-party dependencies on Apple platforms.
 - [Get help: the ready-made screen](#get-help-the-ready-made-screen)
 - [Get help: your own screen](#get-help-your-own-screen)
 - [Let support open your database (DB Studio)](#let-support-open-your-database-db-studio)
+- [Let support see and use the app's screen](#let-support-see-and-use-the-apps-screen)
 - [Repairs (approved by a second admin)](#repairs-approved-by-a-second-admin)
 - [Stuck documents (offline sync)](#stuck-documents-offline-sync)
 - [App health](#app-health)
@@ -36,11 +37,11 @@ iOS 14 / macOS 11 or newer. No third-party dependencies on Apple platforms.
 ## Install
 
 Swift Package Manager. In Xcode: **File → Add Package Dependencies…**, enter
-`https://github.com/IbrahimAlqosry/smart-maintenance-ios`, choose **Up to Next Major Version** from `0.2.0`, and add the
+`https://github.com/IbrahimAlqosry/smart-maintenance-ios`, choose **Up to Next Major Version** from `0.3.0`, and add the
 `SmartMaintenance` library to your app target. In a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.2.0"),
+.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.0"),
 // and in the target: .product(name: "SmartMaintenance", package: "smart-maintenance-ios")
 ```
 
@@ -211,6 +212,8 @@ Support can only look at or act on the app inside a **help session the user star
 | Take a backup of the local data (`backup.create`) | `CREATE_BACKUP` | team admins | `backup` in a local data adapter |
 | Send stuck documents again (`sync.retry`) | `RETRY_DOCUMENT` | team admins | a sync adapter |
 | Run an approved repair (`repair.execute`) | `EXECUTE_REPAIR` | team admins, **approved by a second admin** | `repair` in a local data adapter |
+| See this app's screen (`screen.view`) | `SCREEN_VIEW` (the viewer in the session) | any team member | `SmScreenUIKit.install()` |
+| Tap and type in this app (`screen.control`) | `SCREEN_CONTROL` | team admins | `SmScreenUIKit.install()` |
 
 List every command your build supports in `capabilities`. The server never sends a command that isn't listed, and the
 "Get help" screen only offers what your app supports (health and logs are ticked by default; the user ticks the rest).
@@ -282,6 +285,45 @@ SmartMaintenance.start(SmConfig(
 Then in a session: the user ticks **Take a backup of the local data**; an admin runs **Create a backup** and clicks
 **Open in DB Studio**: the copy opens read-only on the admin's PC. For **Read local data**, support types the check's id
 as parameters, like `{"queryId": "unsent_invoices"}`. Adapter methods run on a background queue and may block.
+
+## Let support see and use the app's screen
+
+In a help session, support can watch your app's screen in QosriStudio and, if the user allows it, tap, scroll and
+type in it. List the two capabilities and install the UIKit part once after starting:
+
+```swift
+capabilities: ["GET_APP_HEALTH", "GET_LOGS", "SCREEN_VIEW", "SCREEN_CONTROL"],
+// after SmartMaintenance.start(...)
+SmScreenUIKit.install()
+```
+
+Hide anything else support shouldn't see; it shows black in their picture:
+
+```swift
+SmScreenUIKit.mask(cardNumberLabel)
+```
+
+**What the user sees:** "See this app's screen" and "Tap and type in this app for me" in the Get help screen (not
+ticked by default). While support watches, a red banner at the bottom says "Support can see this app" (or "…and
+control this app") with **Stop**. Support sees the banner in the picture too.
+
+**What support sees:** **Care → Session → The app's screen → Watch the screen**, with click = tap, the mouse wheel,
+a text box, Backspace, Enter and Back.
+
+**How it works on iOS:** the picture is the app's key window. iOS has no public way to fake a touch, so a tap does
+what the thing under it does when tapped: a button's action, a switch, a table or collection row's selection, focus
+for a text field, or the accessibility action (how VoiceOver activates SwiftUI views). Long press isn't available.
+Scroll moves the scroll view under the point; Back pops the navigation stack or closes what's presented. Typing goes
+into the focused field, never a secure one.
+
+**Privacy and limits:**
+- Only your app is captured, never other apps, the keyboard or the system's own screens.
+- Password fields and the views you mask are painted black before the picture leaves the device. Support can't type
+  into a password field.
+- Pictures are sent only while support has the viewer open, and only when the screen changed (about one a second, at
+  320 px wide, or 540 px when support picks Sharp). The server keeps only the newest one, not recorded, and deletes it when the session ends.
+- Control needs the user's `screen.control`, a team admin with two-step sign-in, and is written to the audit log (what
+  kind of input, never the text typed).
 
 ## Repairs (approved by a second admin)
 
