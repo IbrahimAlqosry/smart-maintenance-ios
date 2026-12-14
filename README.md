@@ -37,11 +37,11 @@ iOS 14 / macOS 11 or newer. No third-party dependencies on Apple platforms.
 ## Install
 
 Swift Package Manager. In Xcode: **File → Add Package Dependencies…**, enter
-`https://github.com/IbrahimAlqosry/smart-maintenance-ios`, choose **Up to Next Major Version** from `0.3.0`, and add the
+`https://github.com/IbrahimAlqosry/smart-maintenance-ios`, choose **Up to Next Major Version** from `0.3.1`, and add the
 `SmartMaintenance` library to your app target. In a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.0"),
+.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.1"),
 // and in the target: .product(name: "SmartMaintenance", package: "smart-maintenance-ios")
 ```
 
@@ -320,7 +320,7 @@ into the focused field, never a secure one.
 - Only your app is captured, never other apps, the keyboard or the system's own screens.
 - Password fields and the views you mask are painted black before the picture leaves the device. Support can't type
   into a password field.
-- Pictures are sent only while support has the viewer open, and only when the screen changed (up to about two a second, at
+- Pictures are sent only while support has the viewer open, and only when the screen changed (up to about four a second, at
   320 px wide, or 540 px when support picks Sharp). The server keeps only the newest one, not recorded, and deletes it when the session ends.
 - Control needs the user's `screen.control`, a team admin with two-step sign-in, and is written to the audit log (what
   kind of input, never the text typed).

@@ -56,13 +56,8 @@ public final class SmScreenUIKit: NSObject, SmScreenHost {
                     UIColor.black.setFill()
                     for m in masks { ctx.fill(m) }
                 }
-                if let png = image.pngData() {
-                    let b64 = png.base64EncodedString()
-                    if b64.count <= 650_000 {
-                        return SmFrame(base64: b64, mime: "image/png", width: Int(size.width * scale), height: Int(size.height * scale))
-                    }
-                }
-                if let jpg = image.jpegData(compressionQuality: 0.6) {
+                // JPEG: several times smaller than PNG for app screens, so each picture reaches support faster
+                if let jpg = image.jpegData(compressionQuality: 0.7) {
                     let b64 = jpg.base64EncodedString()
                     if b64.count <= 650_000 {
                         return SmFrame(base64: b64, mime: "image/jpeg", width: Int(size.width * scale), height: Int(size.height * scale))

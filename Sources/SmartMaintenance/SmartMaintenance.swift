@@ -389,7 +389,7 @@ public final class SmartMaintenance {
     private func soon() {
         if flushPending { return }
         flushPending = true
-        q.asyncAfter(deadline: .now() + max(2, notBefore.timeIntervalSinceNow)) {
+        q.asyncAfter(deadline: .now() + max(0.5, notBefore.timeIntervalSinceNow)) {
             self.flushPending = false
             self.flushNow()
         }
@@ -645,10 +645,10 @@ public final class SmartMaintenance {
         setLocal(next, notify: changed)
     }
 
-    // While a session is open: every 3 s, the session state and (when active) commands
+    // While a session is open: every second, the session state and (when active) commands
     private func startFast() {
         if fastTimer != nil || closed { return }
-        fastTimer = repeating(every: 3, startAfter: 0) { [weak self] in self?.tick() }
+        fastTimer = repeating(every: 1, startAfter: 0) { [weak self] in self?.tick() } // every second while a session is open
     }
 
     private func endFast() {
@@ -681,11 +681,11 @@ public final class SmartMaintenance {
     private var lastScreenCall = Date.distantPast
     private var screenWidth = 320
 
-    // Every 0.4 s while support watches (a picture only when the screen changed); every 2 s otherwise, just to ask
+    // Every 0.25 s while support watches (a picture only when the screen changed); every 2 s otherwise, just to ask
     private func screenOn() {
         if screenTimer != nil || closed { return }
         let t = DispatchSource.makeTimerSource(queue: q)
-        t.schedule(deadline: .now(), repeating: .milliseconds(400))
+        t.schedule(deadline: .now(), repeating: .milliseconds(250))
         t.setEventHandler { [weak self] in self?.screenTick() }
         t.resume()
         screenTimer = t
@@ -723,7 +723,7 @@ public final class SmartMaintenance {
             host.status(watching: now, control: control, onStop: { [weak self] in self?.stop() })
             let inputs = r["inputs"]?.array ?? []
             if control && !inputs.isEmpty {
-                q.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in self?.screenTick() } // show the result at once
+                q.asyncAfter(deadline: .now() + .milliseconds(60)) { [weak self] in self?.screenTick() } // show the result at once
                 for e in inputs {
                     guard let t = e["t"]?.string else { continue }
                     host.play(SmScreenInput(type: t, x: e["x"]?.number, y: e["y"]?.number, dy: e["dy"]?.number, text: e["text"]?.string, key: e["key"]?.string))
