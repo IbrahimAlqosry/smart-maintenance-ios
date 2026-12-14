@@ -1,7 +1,7 @@
 // Public types: configuration, the adapters an app implements, and what the SDK reports.
 import Foundation
 
-public let smSdkVersion = "0.3.2"
+public let smSdkVersion = "0.3.3"
 
 /// Commands this SDK knows, with the scope the user must allow for each (same table as the server).
 public let smCommandScopes: [(command: String, scope: String)] = [
@@ -44,8 +44,15 @@ public struct SmScreenInput {
     public let dy: Double?
     public let text: String?
     public let key: String?
-    public init(type: String, x: Double? = nil, y: Double? = nil, dy: Double? = nil, text: String? = nil, key: String? = nil) {
+    /// swipe: where the drag ends (fractions of the screen), how long it takes, and whether it starts with press-and-hold
+    public let x2: Double?
+    public let y2: Double?
+    public let ms: Double?
+    public let hold: Bool
+    public init(type: String, x: Double? = nil, y: Double? = nil, dy: Double? = nil, text: String? = nil, key: String? = nil,
+                x2: Double? = nil, y2: Double? = nil, ms: Double? = nil, hold: Bool = false) {
         self.type = type; self.x = x; self.y = y; self.dy = dy; self.text = text; self.key = key
+        self.x2 = x2; self.y2 = y2; self.ms = ms; self.hold = hold
     }
 }
 

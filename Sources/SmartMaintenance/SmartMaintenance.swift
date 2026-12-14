@@ -726,7 +726,8 @@ public final class SmartMaintenance {
                 q.asyncAfter(deadline: .now() + .milliseconds(60)) { [weak self] in self?.screenTick() } // show the result at once
                 for e in inputs {
                     guard let t = e["t"]?.string else { continue }
-                    host.play(SmScreenInput(type: t, x: e["x"]?.number, y: e["y"]?.number, dy: e["dy"]?.number, text: e["text"]?.string, key: e["key"]?.string))
+                    host.play(SmScreenInput(type: t, x: e["x"]?.number, y: e["y"]?.number, dy: e["dy"]?.number, text: e["text"]?.string, key: e["key"]?.string,
+                                            x2: e["x2"]?.number, y2: e["y2"]?.number, ms: e["ms"]?.number, hold: e["hold"]?.bool == true))
                 }
             }
             if let st = r["state"]?.string, st != "active" { tick() }

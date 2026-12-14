@@ -103,6 +103,21 @@ public final class SmScreenUIKit: NSObject, SmScreenHost {
                 let maxY = max(minY, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
                 let y = min(maxY, max(minY, sv.contentOffset.y - CGFloat(dy) * w.bounds.height))
                 sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: y), animated: true)
+            case "swipe":
+                // No public way to fake a finger on iOS: the scroll area under the start moves by the drag, both ways
+                // (a paged one snaps to the next page), which covers lists, carousels and page views
+                guard let x2 = input.x2, let y2 = input.y2, var v = w.hitTest(point, with: nil) else { return }
+                let dx = (x2 - (input.x ?? 0)) * w.bounds.width, dy = (y2 - (input.y ?? 0)) * w.bounds.height
+                while !(v is UIScrollView), let p = v.superview { v = p }
+                guard let sv = v as? UIScrollView else { return }
+                let i = sv.adjustedContentInset
+                let maxX = max(-i.left, sv.contentSize.width - sv.bounds.width + i.right), maxY = max(-i.top, sv.contentSize.height - sv.bounds.height + i.bottom)
+                var to = CGPoint(x: sv.contentOffset.x - dx, y: sv.contentOffset.y - dy)
+                if sv.isPagingEnabled {
+                    let pw = max(1, sv.bounds.width), ph = max(1, sv.bounds.height)
+                    if abs(dx) > abs(dy) { to.x = (sv.contentOffset.x / pw).rounded() * pw + (dx < 0 ? pw : -pw) } else { to.y = (sv.contentOffset.y / ph).rounded() * ph + (dy < 0 ? ph : -ph) }
+                }
+                sv.setContentOffset(CGPoint(x: min(maxX, max(-i.left, to.x)), y: min(maxY, max(-i.top, to.y))), animated: true)
             case "text":
                 guard let text = input.text, let f = editing(in: w) else { return }
                 f.insertText(text)
