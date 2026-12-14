@@ -129,8 +129,9 @@ public struct SmHelpView: View {
         let code = s.code ?? "…"
         return VStack(alignment: .leading, spacing: 14) {
             Text("Read this code to support").font(.title3).bold()
-            Text(code.count == 8 ? "\(code.prefix(4)) \(code.suffix(4))" : code)
+            Text("\u{2066}" + (code.count == 8 ? "\(code.prefix(4)) \(code.suffix(4))" : code) + "\u{2069}") // isolated left to right
                 .font(.system(size: 40, weight: .bold, design: .monospaced))
+                .environment(\.layoutDirection, .leftToRight) // an Arabic app would show "1234 5678" as "5678 1234"
                 .frame(maxWidth: .infinity)
             Text("It works once, for 10 minutes. Waiting for support…").foregroundColor(.secondary)
             bigButton("Stop", .red) { m.stop() }

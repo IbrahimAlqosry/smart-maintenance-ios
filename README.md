@@ -37,11 +37,11 @@ iOS 14 / macOS 11 or newer. No third-party dependencies on Apple platforms.
 ## Install
 
 Swift Package Manager. In Xcode: **File → Add Package Dependencies…**, enter
-`https://github.com/IbrahimAlqosry/smart-maintenance-ios`, choose **Up to Next Major Version** from `0.3.1`, and add the
+`https://github.com/IbrahimAlqosry/smart-maintenance-ios`, choose **Up to Next Major Version** from `0.3.2`, and add the
 `SmartMaintenance` library to your app target. In a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.1"),
+.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.2"),
 // and in the target: .product(name: "SmartMaintenance", package: "smart-maintenance-ios")
 ```
 
