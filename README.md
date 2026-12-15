@@ -41,7 +41,7 @@ Swift Package Manager. In Xcode: **File → Add Package Dependencies…**, enter
 `SmartMaintenance` library to your app target. In a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.3"),
+.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.4"),
 // and in the target: .product(name: "SmartMaintenance", package: "smart-maintenance-ios")
 ```
 

@@ -1,7 +1,7 @@
 // Public types: configuration, the adapters an app implements, and what the SDK reports.
 import Foundation
 
-public let smSdkVersion = "0.3.3"
+public let smSdkVersion = "0.3.4"
 
 /// Commands this SDK knows, with the scope the user must allow for each (same table as the server).
 public let smCommandScopes: [(command: String, scope: String)] = [

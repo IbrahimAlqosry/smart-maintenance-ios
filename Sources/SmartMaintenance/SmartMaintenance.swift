@@ -711,6 +711,8 @@ public final class SmartMaintenance {
             }
             lastScreenCall = Date()
             let r = try call("screen", body)
+            // The user tapped Stop (or the session ended) while this request was out: keep the banner off
+            guard let cur = session, cur.id == s.id, cur.state == "active" else { screenOff(); return }
             if body["frame"] != nil { lastFrame = hash }
             let now = r["watching"]?.bool == true
             let width = r["width"]?.int ?? 320
