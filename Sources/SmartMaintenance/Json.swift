@@ -42,6 +42,7 @@ public enum JSON: Equatable {
         if let a = any, type(of: a) == Bool.self, let b = a as? Bool { self = .bool(b); return }
         switch any {
         case nil: self = .null
+        case is NSNull: self = .null
         case let j as JSON: self = j
         case let s as String: self = .string(s)
         case let i as Int: self = .int(Int64(i))

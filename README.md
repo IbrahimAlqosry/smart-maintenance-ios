@@ -26,6 +26,7 @@ iOS 14 / macOS 11 or newer. No third-party dependencies on Apple platforms.
 - [Get help: the ready-made screen](#get-help-the-ready-made-screen)
 - [Get help: your own screen](#get-help-your-own-screen)
 - [Let support open your database (DB Studio)](#let-support-open-your-database-db-studio)
+- [Live tables: browse, query and change the app's data](#live-tables-browse-query-and-change-the-apps-data)
 - [Let support see and use the app's screen](#let-support-see-and-use-the-apps-screen)
 - [Repairs (approved by a second admin)](#repairs-approved-by-a-second-admin)
 - [Stuck documents (offline sync)](#stuck-documents-offline-sync)
@@ -41,7 +42,7 @@ Swift Package Manager. In Xcode: **File → Add Package Dependencies…**, enter
 `SmartMaintenance` library to your app target. In a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.4"),
+.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.5"),
 // and in the target: .product(name: "SmartMaintenance", package: "smart-maintenance-ios")
 ```
 
@@ -210,6 +211,8 @@ Support can only look at or act on the app inside a **help session the user star
 | Read the app's recent logs (`logs.read`) | `GET_LOGS` | any team member | nothing; lines come from `log(...)` |
 | Run approved read-only checks on local data (`db.read`) | `QUERY_LOCAL_DATA` | any team member | `query` in a local data adapter |
 | Take a backup of the local data (`backup.create`) | `CREATE_BACKUP` | team admins | `backup` in a local data adapter |
+| Look at this app's data on this device (`db.read`) | `DB_SCHEMA`, `DB_ROWS`, `DB_SELECT` | members with **Browse** / **Run queries** | `database()` in a local data adapter |
+| Change data in this app for me (`db.write`) | `DB_WRITE`, `DB_EXEC` | team admins with **Edit and add rows** / **Delete rows** / **Run any SQL and change tables** | `database()` (a backup is taken first) |
 | Send stuck documents again (`sync.retry`) | `RETRY_DOCUMENT` | team admins | a sync adapter |
 | Run an approved repair (`repair.execute`) | `EXECUTE_REPAIR` | team admins, **approved by a second admin** | `repair` in a local data adapter |
 | See this app's screen (`screen.view`) | `SCREEN_VIEW` (the viewer in the session) | any team member | `SmScreenUIKit.install()` |
@@ -285,6 +288,29 @@ SmartMaintenance.start(SmConfig(
 Then in a session: the user ticks **Take a backup of the local data**; an admin runs **Create a backup** and clicks
 **Open in DB Studio**: the copy opens read-only on the admin's PC. For **Read local data**, support types the check's id
 as parameters, like `{"queryId": "unsent_invoices"}`. Adapter methods run on a background queue and may block.
+
+## Live tables: browse, query and change the app's data
+
+With an SQLite file, support can also work on the data **live** in the session's **App database** card, without a
+copy: see the tables and rows, search, and run queries. When the user also ticks **Change data in this app for me**,
+support can edit, add and delete rows, change many rows at once, empty a table, run any SQL (INSERT, UPDATE, DELETE,
+CREATE, ALTER, DROP…) and change the table structure. Every change needs a backup in the same session first, runs in a
+transaction, and is written to the team's audit log.
+
+```swift
+SmartMaintenance.start(SmConfig(
+    baseUrl: "https://qosristudio-site.vercel.app/api/sm",
+    capabilities: ["GET_APP_HEALTH", "GET_LOGS", "CREATE_BACKUP",
+                   "DB_SCHEMA", "DB_ROWS", "DB_SELECT",   // look (read-only)
+                   "DB_WRITE", "DB_EXEC"],                 // change: leave these out for a read-only app
+    localData: SmSqliteBackup(path: Shop.databasePath)     // gives both the backup and database()
+) { done in MyBackend.smartMaintenanceToken { done($0) } })
+```
+
+With your own adapter, return `SmSqliteDatabase(path: path)` from `func database() -> SmDatabase?`. Reads use a
+read-only connection; changes use their own connection, wait up to 3 s while the app is writing, and are checked
+against the table's real columns. Long text is cut to 1,000 characters and blobs are described, never sent; an answer
+stays under 64 KB. Another storage (Realm, your own files) can implement `SmDatabase` itself.
 
 ## Let support see and use the app's screen
 

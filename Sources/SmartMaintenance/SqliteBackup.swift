@@ -8,12 +8,16 @@ import SQLite3
 import CSQLite
 #endif
 
-/// `localData: SmSqliteBackup(path: dbURL.path)` and add "CREATE_BACKUP" to `capabilities`.
+/// `localData: SmSqliteBackup(path: dbURL.path)` and add "CREATE_BACKUP" to `capabilities` (and the DB_ commands for the
+/// App database tab).
 /// The copy is taken with SQLite's online backup API, so it is consistent even while the app writes. Up to 20 MB.
 public final class SmSqliteBackup: SmLocalDataAdapter {
     private let path: String
 
     public init(path: String) { self.path = path }
+
+    /// The App database tab for the same file (add "DB_SCHEMA", "DB_ROWS", "DB_SELECT", and "DB_WRITE", "DB_EXEC" for changes).
+    public func database() -> SmDatabase? { SmSqliteDatabase(path: path) }
 
     public func backup() -> Data? {
         guard FileManager.default.fileExists(atPath: path) else { return nil }

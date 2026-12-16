@@ -555,6 +555,8 @@ public final class SmartMaintenance {
             switch $0 {
             case "RETRY_DOCUMENT": return config.sync != nil
             case "QUERY_LOCAL_DATA", "CREATE_BACKUP", "EXECUTE_REPAIR": return config.localData != nil
+            case "DB_SCHEMA", "DB_ROWS", "DB_SELECT", "DB_WRITE": return config.localData?.database() != nil
+            case "DB_EXEC": return config.localData?.database()?.canAdmin == true
             case "SCREEN_VIEW", "SCREEN_CONTROL": return screenHost != nil
             default: return scopeOf($0) != nil
             }
@@ -811,7 +813,8 @@ public final class SmartMaintenance {
         } catch {}
         let params = check.params.mapValues { plain($0) }
         let out = runWithTimeout { self.runCommand(id, type, params) }
-        var resultJson = out.result.map { JSON(cleanForSending($0)).stringify() }
+        // Database answers keep their full shape (tables, columns, rows); the cells are already cut to 1000 characters
+        var resultJson = out.result.map { type.hasPrefix("DB_") ? JSON($0).stringify() : JSON(cleanForSending($0)).stringify() }
         if let rj = resultJson, rj.utf8.count > 60 * 1024 {
             // Too big to send inline: it goes up as an artifact
             if let art = try? upload(id, Data(rj.utf8), "\(type).json") {
@@ -855,8 +858,37 @@ public final class SmartMaintenance {
             return out
         case "EXECUTE_REPAIR":
             return config.localData?.repair("\(params["repairId"] ?? "")", params: params) ?? .failed("NOT_SUPPORTED")
+        case "DB_SCHEMA", "DB_ROWS", "DB_SELECT", "DB_WRITE", "DB_EXEC":
+            return runDatabase(type, params)
         default:
             return .failed("NOT_SUPPORTED")
+        }
+    }
+
+    private func runDatabase(_ type: String, _ p: [String: Any]) -> SmOutcome {
+        guard let db = config.localData?.database() else { return .failed("NOT_SUPPORTED") }
+        func int(_ k: String) -> Int? { (p[k] as? NSNumber)?.intValue ?? (p[k] as? Int) }
+        func str(_ k: String) -> String? { p[k].flatMap { $0 is NSNull ? nil : "\($0)" } }
+        let table = str("table") ?? ""
+        let values = p["values"] as? [String: Any]
+        do {
+            switch type {
+            case "DB_SCHEMA": return .ok(try db.schema())
+            case "DB_ROWS": return .ok(try db.rows(table, offset: int("offset") ?? 0, limit: int("limit") ?? 50, search: str("search"), orderBy: str("orderBy"), desc: (p["desc"] as? Bool) == true))
+            case "DB_SELECT": return .ok(try db.select(str("sql") ?? "", limit: int("limit") ?? 200))
+            case "DB_EXEC": return .ok(try db.exec(str("sql") ?? "", limit: int("limit") ?? 200))
+            default:
+                let op = str("op") ?? ""
+                if ["deleteMany", "updateMany", "truncate"].contains(op) {
+                    let ids = (p["rowids"] as? [Any])?.compactMap { ($0 as? NSNumber)?.int64Value }
+                    return .ok(try db.writeMany(op, table: table, rowids: ids, values: values))
+                }
+                return .ok(try db.write(op, table: table, rowid: (p["rowid"] as? NSNumber)?.int64Value, values: values))
+            }
+        } catch let e as SmDatabaseError {
+            return .failed(e.code, e.message.map { ["message": String($0.prefix(300))] })
+        } catch {
+            return .failed("DB_ERROR", ["message": String("\(error)".prefix(300))])
         }
     }
 

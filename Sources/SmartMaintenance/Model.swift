@@ -1,7 +1,7 @@
 // Public types: configuration, the adapters an app implements, and what the SDK reports.
 import Foundation
 
-public let smSdkVersion = "0.3.4"
+public let smSdkVersion = "0.3.5"
 
 /// Commands this SDK knows, with the scope the user must allow for each (same table as the server).
 public let smCommandScopes: [(command: String, scope: String)] = [
@@ -11,6 +11,11 @@ public let smCommandScopes: [(command: String, scope: String)] = [
     ("CREATE_BACKUP", "backup.create"),
     ("RETRY_DOCUMENT", "sync.retry"),
     ("EXECUTE_REPAIR", "repair.execute"),
+    ("DB_SCHEMA", "db.read"),
+    ("DB_ROWS", "db.read"),
+    ("DB_SELECT", "db.read"),
+    ("DB_WRITE", "db.write"),
+    ("DB_EXEC", "db.write"),
 ]
 
 /// Screen sharing, offered while a `SmScreenHost` is set (`SmScreenUIKit.install()` on iPhone and iPad): support sees
@@ -72,7 +77,8 @@ public protocol SmScreenHost: AnyObject {
 public let smScopeText: [String: String] = [
     "health.read": "See the app’s health (version, storage, queue)",
     "logs.read": "Read the app’s recent logs",
-    "db.read": "Run approved read-only checks on local data",
+    "db.read": "Look at this app’s data on this device (read-only)",
+    "db.write": "Change data in this app for me (a backup is taken first)",
     "backup.create": "Take a backup of the local data",
     "sync.retry": "Send stuck documents again",
     "repair.execute": "Run an approved repair",
@@ -177,12 +183,47 @@ public protocol SmLocalDataAdapter: AnyObject {
     func backup() -> Data?
     /// EXECUTE_REPAIR: a repair the app ships with. Take a backup and check before and after; refuse unknown ids.
     func repair(_ repairId: String, params: [String: Any]) -> SmOutcome
+    /// The App database tab (DB_SCHEMA, DB_ROWS, DB_SELECT, DB_WRITE, DB_EXEC): usually `SmSqliteDatabase(path:)`.
+    func database() -> SmDatabase?
+}
+
+/// The App database tab in QosriStudio Care. Every function throws `SmDatabaseError` with a code support sees.
+public protocol SmDatabase: AnyObject {
+    /// {tables: [{name, columns: [{name, type, pk, notNull}], rows, rowid}]}
+    func schema() throws -> [String: Any]
+    /// A page of rows; each row starts with its rowid. {table, columns, rows, total, offset, truncated?}
+    func rows(_ table: String, offset: Int, limit: Int, search: String?, orderBy: String?, desc: Bool) throws -> [String: Any]
+    /// One read-only query. {columns, rows, total, truncated?}
+    func select(_ sql: String, limit: Int) throws -> [String: Any]
+    /// One change (update, insert or delete) with the row before and after.
+    func write(_ op: String, table: String, rowid: Int64?, values: [String: Any]?) throws -> [String: Any]
+    /// Many rows: deleteMany or updateMany (rowids, up to 500), or truncate (every row). {op, table, changed, rows?}
+    func writeMany(_ op: String, table: String, rowids: [Int64]?, values: [String: Any]?) throws -> [String: Any]
+    /// DB_EXEC: one SQL statement of any kind. {columns, rows, total, changed?}
+    func exec(_ sql: String, limit: Int) throws -> [String: Any]
+    /// Whether `exec` and `writeMany` work (DB_EXEC is only offered then).
+    var canAdmin: Bool { get }
+}
+
+public extension SmDatabase {
+    func writeMany(_ op: String, table: String, rowids: [Int64]?, values: [String: Any]?) throws -> [String: Any] { throw SmDatabaseError("NOT_SUPPORTED") }
+    func exec(_ sql: String, limit: Int) throws -> [String: Any] { throw SmDatabaseError("NOT_SUPPORTED") }
+    var canAdmin: Bool { false }
+}
+
+/// A database command that can't run: `code` is NO_SUCH_TABLE, NO_SUCH_COLUMN, NO_SUCH_ROW, READ_ONLY, BAD_OP, BAD_SQL
+/// or DB_ERROR (with SQLite's message).
+public struct SmDatabaseError: Error {
+    public let code: String
+    public let message: String?
+    public init(_ code: String, message: String? = nil) { self.code = code; self.message = message }
 }
 
 public extension SmLocalDataAdapter {
     func query(_ queryId: String, params: [String: Any]) -> SmOutcome { .failed("NOT_SUPPORTED") }
     func backup() -> Data? { nil }
     func repair(_ repairId: String, params: [String: Any]) -> SmOutcome { .failed("NOT_SUPPORTED") }
+    func database() -> SmDatabase? { nil }
 }
 
 /// The app's sync engine stays the owner of its documents.
