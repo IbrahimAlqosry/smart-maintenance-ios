@@ -14,7 +14,7 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 /// adapter. Add "DB_SCHEMA", "DB_ROWS", "DB_SELECT" (and "DB_WRITE", "DB_EXEC" to allow changes) to `capabilities`.
 /// Reads use a read-only connection of their own; a change uses its own connection in a transaction, checked against
 /// the table's real columns.
-open class SmSqliteDatabase: SmDatabase {
+open class SmSqliteDatabase: SmDatabase, SmDatabaseFilters {
     private let path: () -> String
 
     public init(path: String) { self.path = { path } }
@@ -215,15 +215,24 @@ open class SmSqliteDatabase: SmDatabase {
     }
 
     public func rows(_ table: String, offset: Int, limit: Int, search: String?, orderBy: String?, desc: Bool) throws -> [String: Any] {
+        try rows(table, offset: offset, limit: limit, search: search, orderBy: orderBy, desc: desc, filters: [:])
+    }
+
+    public func rows(_ table: String, offset: Int, limit: Int, search: String?, orderBy: String?, desc: Bool, filters: [String: String]) throws -> [String: Any] {
         let c = try open(readOnly: true)
         let t = try self.table(c, table)
         let cols = try columns(c, t).compactMap { $0["name"] as? String }
-        var whereSql = ""
+        var parts: [String] = []
         var args: [Any?] = []
         if let s = search, !s.isEmpty {
-            whereSql = " WHERE " + cols.map { "CAST(\(Self.q($0)) AS TEXT) LIKE ?" }.joined(separator: " OR ")
-            args = Array(repeating: "%\(s)%", count: cols.count)
+            parts.append("(" + cols.map { "CAST(\(Self.q($0)) AS TEXT) LIKE ?" }.joined(separator: " OR ") + ")")
+            args += Array(repeating: "%\(s)%", count: cols.count)
         }
+        for (k, v) in filters.sorted(by: { $0.key < $1.key }) where !v.isEmpty && cols.contains(k) {
+            parts.append("CAST(\(Self.q(k)) AS TEXT) LIKE ?")
+            args.append("%\(v)%")
+        }
+        let whereSql = parts.isEmpty ? "" : " WHERE " + parts.joined(separator: " AND ")
         let order = orderBy.flatMap { cols.contains($0) ? " ORDER BY \(Self.q($0))\(desc ? " DESC" : "")" : nil } ?? " ORDER BY rowid"
         let total = try c.long("SELECT count(*) FROM \(Self.q(t))\(whereSql)", args)
         let from = Swift.max(0, offset)

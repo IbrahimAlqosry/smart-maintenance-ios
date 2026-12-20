@@ -42,7 +42,7 @@ Swift Package Manager. In Xcode: **File → Add Package Dependencies…**, enter
 `SmartMaintenance` library to your app target. In a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.3.5"),
+.package(url: "https://github.com/IbrahimAlqosry/smart-maintenance-ios", from: "0.4.0"),
 // and in the target: .product(name: "SmartMaintenance", package: "smart-maintenance-ios")
 ```
 
@@ -311,6 +311,16 @@ With your own adapter, return `SmSqliteDatabase(path: path)` from `func database
 read-only connection; changes use their own connection, wait up to 3 s while the app is writing, and are checked
 against the table's real columns. Long text is cut to 1,000 characters and blobs are described, never sent; an answer
 stays under 64 KB. Another storage (Realm, your own files) can implement `SmDatabase` itself.
+
+## Support asks before changing data
+
+Every change support sends to your app's data is shown to the user first ("Support wants to change data in this app",
+**Allow this change** / **Don’t allow**) and runs only if they allow it; no answer in 2 minutes counts as no. With
+`SmScreenUIKit` installed this needs no code. To ask in your own way: `SmartMaintenance.shared.approveChange = { change in … }`
+(called on the SDK's background queue; return true to allow). Without either, changes are refused (`NEEDS_APPROVAL`).
+
+While support helps, `updateScopes([...])` turns permissions on or off; turning off `screen.view` stops sharing at once.
+`SmSqliteDatabase` also filters rows by column (the filter box under each column name, `SmDatabaseFilters`).
 
 ## Let support see and use the app's screen
 

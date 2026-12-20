@@ -217,6 +217,33 @@ public final class SmScreenUIKit: NSObject, SmScreenHost {
         }
     }
 
+    // MARK: asking before a change to the app's data
+
+    public func ask(_ change: SmChange, timeout: TimeInterval) -> Bool? {
+        if Thread.isMainThread { return nil } // never block the screen
+        let done = DispatchSemaphore(value: 0)
+        var answer: Bool?
+        var alert: UIAlertController?
+        DispatchQueue.main.async {
+            guard let w = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }).first(where: { $0.isKeyWindow }),
+                  var top = w.rootViewController else { done.signal(); return }
+            while let p = top.presentedViewController { top = p }
+            var msg = change.text
+            if let sql = change.sql, !sql.isEmpty { msg += "\n\n" + String(sql.prefix(600)) }
+            msg += "\n\nA backup of the data was taken first."
+            let a = UIAlertController(title: "Support wants to change data in this app", message: msg, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Don’t allow", style: .cancel) { _ in answer = false; done.signal() })
+            a.addAction(UIAlertAction(title: "Allow this change", style: .default) { _ in answer = true; done.signal() })
+            alert = a
+            top.present(a, animated: true)
+        }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            DispatchQueue.main.async { alert?.dismiss(animated: true) }
+            return nil
+        }
+        return answer
+    }
+
     // MARK: the banner
 
     public func status(watching: Bool, control: Bool, onStop: @escaping () -> Void) {

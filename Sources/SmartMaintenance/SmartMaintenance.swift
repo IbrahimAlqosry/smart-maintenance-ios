@@ -624,6 +624,36 @@ public final class SmartMaintenance {
         }
     }
 
+    /// Asks the user before support changes the app's data (each DB_WRITE, and each DB_EXEC that isn't a read). Called on
+    /// the SDK's background queue; return true to allow. By default SmScreenUIKit asks over the app. Without either,
+    /// changes are refused: the user must always be asked.
+    public var approveChange: ((SmChange) -> Bool)?
+
+    /// The user turns permissions on or off while the session runs. Turning off screen.view stops screen sharing at once.
+    public func updateScopes(_ scopes: [String], completion: ((Result<SmSession, Error>) -> Void)? = nil) {
+        run(completion) {
+            guard let s = self.session else { throw SmApiError(status: 0, code: "NO_SESSION", message: "No session.", retryable: false, retryAfter: nil) }
+            self.setSession(try self.call("session_scopes", ["sessionId": s.id, "scopes": scopes])["session"])
+            return self.session!
+        }
+    }
+
+    /// nil = allowed (or nothing to ask); otherwise the refusal to send back.
+    private func askFirst(_ type: String, _ p: [String: Any]) -> SmOutcome? {
+        let sql = (p["sql"].map { "\($0)" } ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if type == "DB_EXEC", sql.range(of: "^(select|with|pragma|explain)\\b", options: [.regularExpression, .caseInsensitive]) != nil { return nil }
+        if type != "DB_WRITE" && type != "DB_EXEC" { return nil }
+        let change = SmChange(type: type, op: p["op"].map { "\($0)" }, table: p["table"].map { "\($0)" }, count: (p["rowids"] as? [Any])?.count,
+                              sql: type == "DB_EXEC" ? sql : nil)
+        let own = approveChange
+        let host = screenHost
+        let answer: Bool? = own.map { $0(change) } ?? host?.ask(change, timeout: 120)
+        if answer == true { return nil }
+        if answer == false { return .failed("USER_REFUSED", ["message": "The user didn’t allow this change."]) }
+        if own == nil && host == nil { return .failed("NEEDS_APPROVAL", ["message": "The app can’t ask the user (no screen host and no approveChange)."]) }
+        return .failed("NO_ANSWER", ["message": "The user didn’t answer within 2 minutes."])
+    }
+
     /// The user taps Stop. Works in every state.
     public func stop(completion: ((Result<Void, Error>) -> Void)? = nil) {
         run(completion) {
@@ -867,6 +897,7 @@ public final class SmartMaintenance {
 
     private func runDatabase(_ type: String, _ p: [String: Any]) -> SmOutcome {
         guard let db = config.localData?.database() else { return .failed("NOT_SUPPORTED") }
+        if let refused = askFirst(type, p) { return refused }
         func int(_ k: String) -> Int? { (p[k] as? NSNumber)?.intValue ?? (p[k] as? Int) }
         func str(_ k: String) -> String? { p[k].flatMap { $0 is NSNull ? nil : "\($0)" } }
         let table = str("table") ?? ""
@@ -874,7 +905,14 @@ public final class SmartMaintenance {
         do {
             switch type {
             case "DB_SCHEMA": return .ok(try db.schema())
-            case "DB_ROWS": return .ok(try db.rows(table, offset: int("offset") ?? 0, limit: int("limit") ?? 50, search: str("search"), orderBy: str("orderBy"), desc: (p["desc"] as? Bool) == true))
+            case "DB_ROWS":
+                if let f = p["filters"] as? [String: Any], let fdb = db as? SmDatabaseFilters {
+                    var out = try fdb.rows(table, offset: int("offset") ?? 0, limit: int("limit") ?? 50, search: str("search"), orderBy: str("orderBy"), desc: (p["desc"] as? Bool) == true,
+                                           filters: f.mapValues { "\($0)" })
+                    out["filtered"] = true
+                    return .ok(out)
+                }
+                return .ok(try db.rows(table, offset: int("offset") ?? 0, limit: int("limit") ?? 50, search: str("search"), orderBy: str("orderBy"), desc: (p["desc"] as? Bool) == true))
             case "DB_SELECT": return .ok(try db.select(str("sql") ?? "", limit: int("limit") ?? 200))
             case "DB_EXEC": return .ok(try db.exec(str("sql") ?? "", limit: int("limit") ?? 200))
             default:

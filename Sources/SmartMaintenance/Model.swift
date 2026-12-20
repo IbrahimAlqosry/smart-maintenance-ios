@@ -1,7 +1,7 @@
 // Public types: configuration, the adapters an app implements, and what the SDK reports.
 import Foundation
 
-public let smSdkVersion = "0.3.5"
+public let smSdkVersion = "0.4.0"
 
 /// Commands this SDK knows, with the scope the user must allow for each (same table as the server).
 public let smCommandScopes: [(command: String, scope: String)] = [
@@ -71,6 +71,45 @@ public protocol SmScreenHost: AnyObject {
     func play(_ input: SmScreenInput)
     /// Show (or hide) the "Support can see this app" banner with a Stop button that calls `onStop`.
     func status(watching: Bool, control: Bool, onStop: @escaping () -> Void)
+    /// Asks the user about `change` over the app and waits up to `timeout` seconds: true allow, false refuse, nil no
+    /// answer or can't ask. Called on the SDK's background queue.
+    func ask(_ change: SmChange, timeout: TimeInterval) -> Bool?
+}
+
+public extension SmScreenHost {
+    func ask(_ change: SmChange, timeout: TimeInterval) -> Bool? { nil }
+}
+
+/// A change to the app's data that support wants to make. The user is asked before it runs; nothing changes unless they allow it.
+public struct SmChange {
+    /// DB_WRITE or DB_EXEC.
+    public let type: String
+    /// update, insert, delete, updateMany, deleteMany or truncate (DB_WRITE).
+    public let op: String?
+    public let table: String?
+    /// How many rows (many-row changes).
+    public let count: Int?
+    /// The SQL (DB_EXEC).
+    public let sql: String?
+
+    /// What the change does, in words.
+    public var text: String {
+        let t = table ?? ""
+        switch op {
+        case "update": return "Change a row in \(t)"
+        case "insert": return "Add a row to \(t)"
+        case "delete": return "Delete a row from \(t)"
+        case "updateMany": return "Change \(count ?? 0) rows in \(t)"
+        case "deleteMany": return "Delete \(count ?? 0) rows from \(t)"
+        case "truncate": return "Delete every row of \(t)"
+        default: return "Run this database command:"
+        }
+    }
+}
+
+/// A database that also filters by single columns (the filter box under each column name). SmSqliteDatabase does.
+public protocol SmDatabaseFilters: AnyObject {
+    func rows(_ table: String, offset: Int, limit: Int, search: String?, orderBy: String?, desc: Bool, filters: [String: String]) throws -> [String: Any]
 }
 
 /// What the user can allow, with the words shown in the "Get help" screen.
